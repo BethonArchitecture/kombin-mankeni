@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png">
+<title>Kombin Mankeni</title>
+<meta name="claude:search" content="Kıyafetleri bir mankene giydirip kombin denemeye yarayan sanal gardırop. Parça seçilir, fotoğraf eklenir, gömlekler yan yana karşılaştırılır ve kombinler kaydedilir.">
+<style>
+:root{--bg:#e9edf0;--card:#fff;--ink:#17222e;--line:#c5ced6;--acc:#24466e;--on:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121a23;--card:#1d2834;--ink:#eef2f5;--line:#384758;--acc:#9cc0ea;--on:#10202f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121a23;--card:#1d2834;--ink:#eef2f5;--line:#384758;--acc:#9cc0ea;--on:#10202f;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:14px}h1{font-size:22px;margin:0 0 10px}h2{font-size:16px;margin:18px 0 6px}
+#stage{background:var(--card);border-radius:20px;padding:8px}#stage svg{display:block;height:440px;margin:auto;max-width:100%}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+button,select,input,.file{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:7px 11px;max-width:100%}
+button[aria-pressed=true],.main{background:var(--acc);color:var(--on);border-color:var(--acc)}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;border:1px solid #888}
+#cmp{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:8px}#cmp button{padding:4px}#cmp svg{width:100%;height:190px}
+label{display:block}input[type=range]{width:100%;padding:0}
+</style></head><body><main>
+<h1>Kombin Mankeni</h1>
+<div id="editor" hidden style="position:fixed;inset:0;z-index:5;background:var(--bg);overflow:auto;padding:16px;text-align:center">
+<p>Silmek istediğin zemine dokun.</p><label>Hassasiyet<input type="range" id="tol" min="5" max="120" value="35"></label>
+<canvas id="cv" style="max-width:100%;max-height:65vh;background:repeating-conic-gradient(#bbb 0 25%,#fff 0 50%) 0 0/20px 20px"></canvas>
+<div class="row"><button id="undo">Geri al</button><button id="cancel">Vazgeç</button><button class="main" id="done">Bitti</button></div></div>
+<div id="stage"></div>
+<div class="row" id="tabs"></div>
+<div class="row" id="items"></div>
+<div id="adjust"></div>
+<div class="row"><button class="main" id="compare">Seçenekleri yan yana gör</button><button id="save">Kombini kaydet</button></div>
+<div id="cmp"></div>
+<h2>Kombinlerim</h2><div class="row" id="saved"></div>
+<h2>Kendi parçanı ekle</h2>
+<div class="row"><input id="name" placeholder="Parça adı" aria-label="Parça adı"><label class="file">Fotoğraf çek veya seç<input type="file" id="photo" accept="image/*" hidden></label></div>
+<div class="row"><label class="file">Depoya toplu fotoğraf ekle<input type="file" id="bulk" accept="image/*" multiple hidden></label></div>
+<label><input type="checkbox" id="bg" checked> Arka planı sil</label>
+<div id="msg" role="status">Kıyafeti düz, zıt renkli bir zemine serip tam karşıdan çek. Parça, seçili kategoriye eklenir.</div>
+</main>
+<script>
+const CATS={depo:'📦 Depo',gozluk:'Gözlük',gomlek:'Gömlek',yelek:'Yelek',ceket:'Ceket',kaban:'Kaban',pantolon:'Pantolon',corap:'Çorap',ayakkabi:'Ayakkabı'};
+const ORDER=['corap','pantolon','ayakkabi','gomlek','yelek','ceket','kaban','gozluk'];
+let mine=[],outfits=[],wear={},tab='gomlek';
+const $=id=>document.getElementById(id);
+const all=()=>mine;
+const find=id=>mine.find(x=>x.id===id);
+const db=new Promise((ok,no)=>{const q=indexedDB.open('kombin',1);q.onupgradeneeded=()=>q.result.createObjectStore('d');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const fail=()=>$('msg').textContent='Kaydedilemedi: cihaz depolaması dolu veya kapalı.';
+async function persist(){try{const t=(await db).transaction('d','readwrite');t.objectStore('d').put({mine,outfits},'k');t.onabort=fail}catch(e){fail()}}
+async function load(){try{const q=(await db).transaction('d').objectStore('d').get('k');q.onsuccess=()=>{if(q.result){mine=q.result.mine;outfits=q.result.outfits}render()}}catch(e){fail();render()}}
+const BOX={gozluk:[76,40,48],gomlek:[36,86,128],yelek:[72,95,56],ceket:[36,88,128],kaban:[36,88,128],pantolon:[65,210,70],corap:[72,368,56],ayakkabi:[60,392,80]};
+const OPEN={yelek:1,ceket:1,kaban:1};
+let uid=0;
+function layer(x){const [a,b,w]=BOX[x.cat],base=w*(x.s||1),nw=base*(x.w||1),nh=base*x.r*(x.h||1),X=a+(w-nw)/2+(x.dx||0),Y=(x.cat==='ayakkabi'?422-nh:b)+(x.dy||0),c=X+nw/2;
+let img=`<image href="${x.img}" x="${X}" y="${Y}" width="${nw}" height="${nh}" preserveAspectRatio="none"/>`;
+const v=OPEN[x.cat]?(x.v??1):0;
+if(v>0){const id='m'+(uid++);img=`<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="440"><rect width="200" height="440" fill="#fff"/><path d="M${c-13*v} ${Y-5}L${c+13*v} ${Y-5}L${c} ${Y+nh*(x.d??.42)}Z" fill="#000"/></mask><g mask="url(#${id})">${img}</g>`}
+return `<g transform="rotate(${x.a||0} ${c} ${Y+nh/2})" style="filter:drop-shadow(0 2px 2px #0008)">${img}</g>`}
+function doll(o){const skin='#cfa98b';return `<svg viewBox="30 10 140 420" role="img" aria-label="Manken">
+<ellipse cx="100" cy="52" rx="24" ry="30" fill="${skin}"/><path d="M90 76h20v18l24 6q14 6 17 32l12 104q2 14-8 15t-10-13l-14-70-3 66-2 90-3 90 6 16h-28l-2-100-1-48-1 48-2 100H67l6-16-3-90-2-90-3-66-14 70q0 14-10 13t-8-15l12-104q3-26 17-32l24-6Z" fill="${skin}"/><path d="M76 45q2-27 24-26t24 26q-8-12-24-13t-24 13" fill="#3a2a20"/><path d="M73 212h54v34h-23l-4-10-4 10H73Z" fill="#778"/>
+${ORDER.filter(c=>o[c]&&find(o[c])).map(c=>layer(find(o[c]))).join('')}</svg>`}
+function btn(parent,text,fn,on){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(on!==undefined)b.setAttribute('aria-pressed',on);$(parent).append(b);return b}
+function render(){
+$('stage').innerHTML=doll(wear);
+['tabs','items','saved','adjust','cmp'].forEach(i=>$(i).innerHTML='');
+btn('tabs','Hepsini çıkar',()=>{wear={};render()});
+for(const c in CATS)btn('tabs',CATS[c],()=>{tab=c;render()},c===tab);
+all().filter(x=>x.cat===tab).forEach(x=>{const b=btn('items',x.name,()=>{wear[tab]=wear[tab]===x.id?null:x.id;render()},wear[tab]===x.id);const t=document.createElement('img');Object.assign(t,{src:x.img,alt:''});t.style.cssText='width:56px;height:56px;object-fit:contain;display:block;margin:auto';b.prepend(t)});
+if(!$('items').children.length)$('items').textContent='Bu bölüm boş. Aşağıdan kendi fotoğrafını ekle.';
+const x=find(wear[tab]);
+if(x&&mine.includes(x)){
+ if(tab!=='depo')[['s','Boyut',.4,2.5,.02,1],['w','Genişlik',.5,1.8,.02,1],['h','Uzunluk',.5,1.8,.02,1],['dx','Sağ / sol',-50,50,1,0],['dy','Yukarı / aşağı',-80,80,1,0],['a','Döndür',-20,20,1,0],...(OPEN[x.cat]?[['v','Yaka genişliği (0 = kapalı)',0,2,.05,1],['d','Yaka derinliği',.15,.8,.01,.42]]:[])].forEach(([k,t,a,b,s,d])=>{const l=document.createElement('label');l.textContent=t;const r=document.createElement('input');Object.assign(r,{type:'range',min:a,max:b,step:s});r.value=x[k]??d;r.oninput=()=>{x[k]=+r.value;$('stage').innerHTML=doll(wear)};r.onchange=persist;l.append(r);$('adjust').append(l)});
+ if(tab==='depo')Object.entries(CATS).slice(1).forEach(([c,n])=>btn('adjust','→ '+n,()=>{x.cat=c;delete wear.depo;tab=c;wear[c]=x.id;persist();render()}));
+ else btn('adjust','Depoya geri koy',()=>{x.cat='depo';delete wear[tab];persist();render()});
+ btn('adjust','Arka planı elle temizle',()=>edit(x));
+ btn('adjust','Bu parçayı sil',()=>{mine=mine.filter(y=>y!==x);delete wear[tab];persist();render()})}
+if(!outfits.length)$('saved').textContent='Henüz kayıt yok. Bir kombin yapıp kaydet.';
+outfits.forEach((o,i)=>{btn('saved',o.name,()=>{wear={...o.wear};render()});btn('saved','Sil',()=>{outfits.splice(i,1);persist();render()}).setAttribute('aria-label',o.name+' kombinini sil')})}
+$('compare').onclick=()=>{if(tab==='depo')return;$('cmp').innerHTML='';all().filter(x=>x.cat===tab).forEach(x=>{const b=btn('cmp','',()=>{wear[tab]=x.id;render();$('stage').scrollIntoView()});b.innerHTML=doll({...wear,[tab]:x.id});b.append(x.name)})};
+$('save').onclick=()=>{if(!Object.values(wear).some(Boolean))return $('msg').textContent='Önce mankene bir parça giydir.';outfits.push({name:'Kombin '+(outfits.length+1),wear:{...wear,depo:undefined}});persist();render()};
+function add(o){const x={id:'m'+Date.now(),cat:tab,name:$('name').value.trim()||'Yeni '+CATS[tab].toLocaleLowerCase('tr'),...o};mine.push(x);wear[tab]=x.id;$('name').value='';persist();render()}
+// Verilen noktalardan başlayıp referans renklere benzeyen bitişik pikselleri siler
+function flood(c,seeds,refs,tol){const g=c.getContext('2d'),w=c.width,h=c.height,im=g.getImageData(0,0,w,h),d=im.data,seen=new Uint8Array(w*h),st=[...seeds];
+while(st.length){const p=st.pop();if(seen[p])continue;seen[p]=1;const i=p*4;if(d[i+3]>20&&!refs.some(r=>Math.hypot(d[i]-r[0],d[i+1]-r[1],d[i+2]-r[2])<=tol))continue;d[i+3]=0;const x=p%w;if(x)st.push(p-1);if(x<w-1)st.push(p+1);if(p>=w)st.push(p-w);if(p<w*(h-1))st.push(p+w)}
+g.putImageData(im,0,0)}
+// Kenarda sık görülen renkleri zemin sayar (damalı ve düzensiz ışıklı zeminler dahil)
+function erase(c){const w=c.width,h=c.height,d=c.getContext('2d').getImageData(0,0,w,h).data,seeds=[],bins={};
+for(let x=0;x<w;x++)seeds.push(x,w*(h-1)+x);for(let y=0;y<h;y++)seeds.push(y*w,y*w+w-1);
+for(const p of seeds){if(d[p*4+3]<20)continue;const col=[d[p*4],d[p*4+1],d[p*4+2]],k=col.map(v=>v>>4).join();(bins[k]||(bins[k]={n:0,col})).n++}
+const refs=Object.values(bins).filter(b=>b.n>seeds.length*.04).map(b=>b.col);if(refs.length)flood(c,seeds,refs,38)}
+let cur,hist=[];
+function edit(x){cur=x;hist=[];const im=new Image();im.onload=()=>{const c=$('cv');c.width=im.width;c.height=im.height;c.getContext('2d').drawImage(im,0,0);$('editor').hidden=false};im.src=x.img}
+$('cv').onclick=e=>{const c=$('cv'),r=c.getBoundingClientRect(),x=Math.floor((e.clientX-r.left)*c.width/r.width),y=Math.floor((e.clientY-r.top)*c.height/r.height),g=c.getContext('2d'),px=g.getImageData(x,y,1,1).data;if(px[3]<20)return;hist.push(g.getImageData(0,0,c.width,c.height));flood(c,[y*c.width+x],[px],+$('tol').value)};
+$('undo').onclick=()=>{const p=hist.pop();if(p)$('cv').getContext('2d').putImageData(p,0,0)};
+$('cancel').onclick=()=>$('editor').hidden=true;
+$('done').onclick=()=>{const o=trim($('cv'));if(o){cur.img=o.toDataURL('image/png');cur.r=o.height/o.width;persist();render()}$('editor').hidden=true};
+// Boş kenarları kırpar, böylece parça mankene oturur
+function trim(c){const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let a=c.width,b=c.height,x2=0,y2=0;
+for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++)if(d[(y*c.width+x)*4+3]>20){a=Math.min(a,x);b=Math.min(b,y);x2=Math.max(x2,x);y2=Math.max(y2,y)}
+if(x2<=a||y2<=b)return null;const o=document.createElement('canvas');o.width=x2-a+1;o.height=y2-b+1;o.getContext('2d').drawImage(c,-a,-b);return o}
+// Arka plan silme modeli: @imgly/background-removal (AGPL-3.0). Fotoğraf cihazdan çıkmaz.
+async function smart(c){const m=await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm');
+const blob=await new Promise(ok=>c.toBlob(ok,'image/png'));
+const out=await m.removeBackground(blob,{model:'isnet_quint8',progress:(k,a,b)=>{if(k.startsWith('fetch')&&b)$('msg').textContent='İlk kurulum indiriliyor: %'+Math.round(a/b*100)}});
+const im=await createImageBitmap(out);const g=c.getContext('2d');g.clearRect(0,0,c.width,c.height);g.drawImage(im,0,0,c.width,c.height)}
+const clear=c=>{const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]<20)n++;return n/(d.length/4)};
+// Kenarda kalan küçük artıkları atar; yoksa parça mankende ufacık görünür
+function despeckle(c){const g=c.getContext('2d'),w=c.width,h=c.height,im=g.getImageData(0,0,w,h),d=im.data,seen=new Uint8Array(w*h),groups=[];
+for(let p=0;p<w*h;p++){if(seen[p]||d[p*4+3]<60)continue;const st=[p],px=[];seen[p]=1;while(st.length){const q=st.pop(),x=q%w;px.push(q);for(const n of [x?q-1:-1,x<w-1?q+1:-1,q-w,q+w])if(n>=0&&n<w*h&&!seen[n]&&d[n*4+3]>=60){seen[n]=1;st.push(n)}}groups.push(px)}
+const max=groups.reduce((m,a)=>Math.max(m,a.length),0),keep=new Uint8Array(w*h);for(const a of groups)if(a.length>=max*.15)for(const q of a)keep[q]=1;
+for(let p=0;p<w*h;p++)if(!keep[p])d[p*4+3]=0;g.putImageData(im,0,0)}
+function read(f){return new Promise(ok=>{const im=new Image(),u=URL.createObjectURL(f);im.onload=async()=>{const c=document.createElement('canvas'),k=Math.min(1,800/Math.max(im.width,im.height));c.width=im.width*k;c.height=im.height*k;c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);if($('bg').checked&&clear(c)<.05){$('msg').textContent='Arka plan siliniyor, bekle…';try{await smart(c)}catch(e){console.error(e);erase(c);alert('Akıllı silme çalışmadı, basit yöntem kullanıldı. İnternetini kontrol et.')}}despeckle(c);const t=trim(c);ok(t&&{img:t.toDataURL('image/png'),r:t.height/t.width})};im.onerror=()=>ok(null);im.src=u})}
+async function take(e,toDepot){const files=[...e.target.files];e.target.value='';if(!files.length)return;if(toDepot)tab='depo';let bad=0,n=0;for(const f of files){$('msg').textContent='Ekleniyor '+(++n)+'/'+files.length;const o=await read(f);if(o){if(toDepot){mine.push({id:'m'+Date.now()+'-'+n,cat:'depo',name:'Fotoğraf '+(mine.length+1),...o})}else add(o)}else bad++}persist();render();$('msg').textContent=bad?bad+' fotoğraf eklenemedi.':'Eklendi.'}
+$('photo').onchange=e=>take(e,false);$('bulk').onchange=e=>take(e,true);
+load();
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js');
+</script></body></html>
