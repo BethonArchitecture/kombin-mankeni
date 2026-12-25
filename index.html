@@ -43,7 +43,13 @@ const fail=()=>$('msg').textContent='Kaydedilemedi: cihaz depolaması dolu veya 
 async function persist(){try{const t=(await db).transaction('d','readwrite');t.objectStore('d').put({mine,outfits},'k');t.onabort=fail}catch(e){fail()}}
 async function load(){try{const q=(await db).transaction('d').objectStore('d').get('k');q.onsuccess=()=>{if(q.result){mine=q.result.mine;outfits=q.result.outfits}render()}}catch(e){fail();render()}}
 const BOX={gozluk:[76,40,48],gomlek:[36,86,128],yelek:[72,95,56],ceket:[36,88,128],kaban:[36,88,128],pantolon:[65,210,70],corap:[72,368,56],ayakkabi:[60,392,80]};
-function layer(x){const [a,b,w]=BOX[x.cat],nw=w*(x.s||1);return `<image href="${x.img}" x="${a+(w-nw)/2+(x.dx||0)}" y="${b+(x.dy||0)}" width="${nw}" height="${nw*x.r}"/>`}
+const OPEN={yelek:1,ceket:1,kaban:1};
+let uid=0;
+function layer(x){const [a,b,w]=BOX[x.cat],base=w*(x.s||1),nw=base*(x.w||1),nh=base*x.r*(x.h||1),X=a+(w-nw)/2+(x.dx||0),Y=b+(x.dy||0),c=X+nw/2;
+let img=`<image href="${x.img}" x="${X}" y="${Y}" width="${nw}" height="${nh}" preserveAspectRatio="none"/>`;
+const v=OPEN[x.cat]?(x.v??1):0;
+if(v>0){const id='m'+(uid++);img=`<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="200" height="440"><rect width="200" height="440" fill="#fff"/><path d="M${c-13*v} ${Y-5}L${c+13*v} ${Y-5}L${c} ${Y+nh*(x.d??.42)}Z" fill="#000"/></mask><g mask="url(#${id})">${img}</g>`}
+return `<g transform="rotate(${x.a||0} ${c} ${Y+nh/2})" style="filter:drop-shadow(0 2px 2px #0008)">${img}</g>`}
 function doll(o){const skin='#cfa98b';return `<svg viewBox="30 10 140 420" role="img" aria-label="Manken">
 <ellipse cx="100" cy="52" rx="24" ry="30" fill="${skin}"/><path d="M90 76h20v18l24 6q14 6 17 32l12 104q2 14-8 15t-10-13l-14-70-3 66-2 90-3 90 6 16h-28l-2-100-1-48-1 48-2 100H67l6-16-3-90-2-90-3-66-14 70q0 14-10 13t-8-15l12-104q3-26 17-32l24-6Z" fill="${skin}"/><path d="M76 45q2-27 24-26t24 26q-8-12-24-13t-24 13" fill="#3a2a20"/><path d="M73 212h54v34h-23l-4-10-4 10H73Z" fill="#778"/>
 ${ORDER.filter(c=>o[c]&&find(o[c])).map(c=>layer(find(o[c]))).join('')}</svg>`}
@@ -57,7 +63,7 @@ all().filter(x=>x.cat===tab).forEach(x=>{const b=btn('items',x.name,()=>{wear[ta
 if(!$('items').children.length)$('items').textContent='Bu bölüm boş. Aşağıdan kendi fotoğrafını ekle.';
 const x=find(wear[tab]);
 if(x&&mine.includes(x)){
- [['s','Boyut',.5,2,.05,1],['dx','Sağ / sol',-40,40,1,0],['dy','Yukarı / aşağı',-60,60,1,0]].forEach(([k,t,a,b,s,d])=>{const l=document.createElement('label');l.textContent=t;const r=document.createElement('input');Object.assign(r,{type:'range',min:a,max:b,step:s});r.value=x[k]??d;r.oninput=()=>{x[k]=+r.value;$('stage').innerHTML=doll(wear)};r.onchange=persist;l.append(r);$('adjust').append(l)});
+ [['s','Boyut',.4,2.5,.02,1],['w','Genişlik',.5,1.8,.02,1],['h','Uzunluk',.5,1.8,.02,1],['dx','Sağ / sol',-50,50,1,0],['dy','Yukarı / aşağı',-80,80,1,0],['a','Döndür',-20,20,1,0],...(OPEN[x.cat]?[['v','Yaka genişliği (0 = kapalı)',0,2,.05,1],['d','Yaka derinliği',.15,.8,.01,.42]]:[])].forEach(([k,t,a,b,s,d])=>{const l=document.createElement('label');l.textContent=t;const r=document.createElement('input');Object.assign(r,{type:'range',min:a,max:b,step:s});r.value=x[k]??d;r.oninput=()=>{x[k]=+r.value;$('stage').innerHTML=doll(wear)};r.onchange=persist;l.append(r);$('adjust').append(l)});
  btn('adjust','Bu parçayı sil',()=>{mine=mine.filter(y=>y!==x);delete wear[tab];persist();render()})}
 if(!outfits.length)$('saved').textContent='Henüz kayıt yok. Bir kombin yapıp kaydet.';
 outfits.forEach((o,i)=>{btn('saved',o.name,()=>{wear={...o.wear};render()});btn('saved','Sil',()=>{outfits.splice(i,1);persist();render()}).setAttribute('aria-label',o.name+' kombinini sil')})}
